@@ -209,6 +209,69 @@ public class MultithreadedHttpClientTest {
     }
 
     /**
+     * A non-200 response must release its pooled connection. Otherwise, after maxConnections error responses the pool
+     * is exhausted and every further request blocks until the connection request timeout (3 minutes by default).
+     */
+    @Test(timeout = 30000)
+    public void testErrorResponsesReleaseConnectionOnGet() throws IOException {
+        stubErrorAndOk();
+        try (MultithreadedHttpClient sut = new MultithreadedHttpClient()) {
+            sut.setMaxConnections(2);
+            URL error = new URL("http://localhost:" + service.port() + "/error");
+            for (int i = 0; i < 5; i++) {
+                IOException e = Assert.assertThrows(IOException.class, () -> sut.get(error));
+                Assert.assertTrue(e.getMessage(), e.getMessage().contains("HTTP error code 500"));
+            }
+            assertOk(sut.get(new URL("http://localhost:" + service.port() + "/ok")));
+        }
+    }
+
+    /** Same as {@link #testErrorResponsesReleaseConnectionOnGet()} for POST requests. */
+    @Test(timeout = 30000)
+    public void testErrorResponsesReleaseConnectionOnPost() throws IOException {
+        stubErrorAndOk();
+        try (MultithreadedHttpClient sut = new MultithreadedHttpClient()) {
+            sut.setMaxConnections(2);
+            URL error = new URL("http://localhost:" + service.port() + "/error");
+            for (int i = 0; i < 5; i++) {
+                IOException e = Assert.assertThrows(
+                        IOException.class,
+                        () -> sut.post(
+                                error, new ByteArrayInputStream("x".getBytes(StandardCharsets.UTF_8)), "text/plain"));
+                Assert.assertTrue(e.getMessage(), e.getMessage().contains("HTTP error code 500"));
+            }
+            assertOk(sut.post(
+                    new URL("http://localhost:" + service.port() + "/ok"),
+                    new ByteArrayInputStream("x".getBytes(StandardCharsets.UTF_8)),
+                    "text/plain"));
+        }
+    }
+
+    private void stubErrorAndOk() {
+        ResponseDefinitionBuilder error = aResponse()
+                .withStatus(500)
+                .withHeader("Content-Type", "text/xml")
+                .withBody("<ServiceExceptionReport><ServiceException>source error</ServiceException>"
+                        + "</ServiceExceptionReport>");
+        ResponseDefinitionBuilder ok = aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "text/plain")
+                .withBody("ok");
+        service.stubFor(get(urlEqualTo("/error")).willReturn(error));
+        service.stubFor(post(urlEqualTo("/error")).willReturn(error));
+        service.stubFor(get(urlEqualTo("/ok")).willReturn(ok));
+        service.stubFor(post(urlEqualTo("/ok")).willReturn(ok));
+    }
+
+    private static void assertOk(HTTPResponse response) throws IOException {
+        try {
+            Assert.assertEquals("ok", IOUtils.toString(response.getResponseStream(), StandardCharsets.UTF_8));
+        } finally {
+            response.dispose();
+        }
+    }
+
+    /**
      * Multi-byte (CJK) and astral (emoji, surrogate pair) characters must round-trip through UTF-8 percent-encoding.
      */
     @Test
@@ -377,5 +440,48 @@ public class MultithreadedHttpClientTest {
                 response.dispose();
             }
         }
+    }
+
+    /** Verifies that a response arriving slower than the configured readTimeout fails fast instead of hanging. */
+    @Test(timeout = 60000)
+    public void testReadTimeout() {
+        service.stubFor(get(urlEqualTo("/slow-response"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "text/plain")
+                        .withFixedDelay(3000)
+                        .withBody("too slow")));
+
+        long start = System.currentTimeMillis();
+        try (MultithreadedHttpClient client = new MultithreadedHttpClient()) {
+            client.setReadTimeout(1);
+            try {
+                client.get(new URL("http://localhost:" + service.port() + "/slow-response"));
+            } catch (IOException e) {
+                Assert.assertEquals("Read timed out", e.getMessage());
+            }
+        }
+        long elapsed = System.currentTimeMillis() - start;
+        Assert.assertTrue(
+                "Expected read timeout to fire around the configured 1s, but took " + elapsed + "ms", elapsed < 2000);
+    }
+
+    /**
+     * Verifies that a connection attempt taking longer than the configured connectTimeout fails fast instead of
+     * hanging. WireMock cannot delay the TCP handshake itself, so a non-routable address (RFC 5737 TEST-NET-1) is used
+     * to simulate a connection that never completes.
+     */
+    // Guards against the test hanging the build if connectTimeout isn't honored in some environment.
+    @Test(timeout = 60000)
+    public void testConnectTimeout() {
+        long start = System.currentTimeMillis();
+        try (MultithreadedHttpClient client = new MultithreadedHttpClient()) {
+            client.setConnectTimeout(1);
+            Assert.assertThrows(IOException.class, () -> client.get(new URL("http://192.0.2.1:81/unreachable")));
+        }
+        long elapsed = System.currentTimeMillis() - start;
+        Assert.assertTrue(
+                "Expected connect timeout to fire around the configured 1s, but took " + elapsed + "ms",
+                elapsed < 2000);
     }
 }

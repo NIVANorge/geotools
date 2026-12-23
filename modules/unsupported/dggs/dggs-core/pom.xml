@@ -12,7 +12,8 @@
   <parent>
     <groupId>org.geotools</groupId>
     <artifactId>dggs</artifactId>
-    <version>35.7-NIVA</version>
+    <version>${revision}</version>
+
   </parent>
   <!-- =========================================================== -->
   <!--     Module Description                                      -->

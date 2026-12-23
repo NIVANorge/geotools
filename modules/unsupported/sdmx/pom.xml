@@ -7,6 +7,7 @@
         <groupId>org.geotools</groupId>
         <artifactId>unsupported</artifactId>
         <version>35.7-NIVA</version>
+
     </parent>
     <groupId>org.geotools</groupId>
     <artifactId>gt-sdmx</artifactId>

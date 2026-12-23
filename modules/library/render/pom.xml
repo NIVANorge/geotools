@@ -14,7 +14,8 @@
   <parent>
     <groupId>org.geotools</groupId>
     <artifactId>library</artifactId>
-    <version>35.7-NIVA</version>
+    <version>${revision}</version>
+
   </parent>
 
   <!-- =========================================================== -->

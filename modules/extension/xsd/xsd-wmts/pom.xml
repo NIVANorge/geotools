@@ -12,6 +12,7 @@
     <groupId>org.geotools.xsd</groupId>
     <artifactId>xsd</artifactId>
     <version>35.7-NIVA</version>
+
   </parent>
 
   <!-- =========================================================== -->
